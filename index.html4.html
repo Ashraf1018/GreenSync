@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>GreenSync - Control Panel</title>
+  <style>
+    :root{--card:#ffffff;--bd:#e6e6e6;--txt:#1b1b1b;--mut:#666}
+    *{box-sizing:border-box}
+    body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:16px;background:#e3ffdf;color:var(--txt)}
+    h1{margin:6px 0 12px}
+    .wrap{max-width:980px;margin:0 auto}
+    .topbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+    .row{display:flex;gap:12px;flex-wrap:wrap}
+    .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;box-shadow:0 1px 4px rgba(0,0,0,.04);margin:12px 0}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:12px}
+    .label{font-size:12px;color:var(--mut)}
+    .value{font-size:22px;font-weight:600}
+    input[type=text],input[type=number]{padding:8px 10px;border:1px solid var(--bd);border-radius:10px;min-width:160px}
+    .btn{padding:10px 14px;border:1px solid var(--bd);border-radius:10px;background:#f6f6f6;cursor:pointer}
+    .btn.primary{background:#e9f6ff;border-color:#bfe4ff}
+    .btn.on{background:#c9f7c5}
+    .small{font-size:12px;color:var(--mut)}
+    .sep{height:1px;background:var(--bd);margin:10px 0}
+    .chip{padding:6px 10px;border:1px solid var(--bd);border-radius:14px;background:#fff}
+    .chart{width:100%;height:180px;border:1px solid var(--bd);border-radius:10px;background:#fff;position:relative;overflow:hidden}
+    .right{margin-left:auto}
+  </style>
+</head>
+
+<body>
+  <div class="wrap">
+    <h1 style="text-align:center; color:green; margin:10px 0;">GreenSync</h1>
+    <p style="text-align:center; color:#555; margin-top:-8px;">Smart Irrigation & Fertilization System</p>
+
+    <div class="topbar card">
+      <div class="row">
+        <strong>Smart Irrigation & Fertilization</strong>
+        <span class="chip">Mode: <span id="modeLabel">DEMO</span></span>
+      </div>
+      <div class="row">
+        <input id="baseUrl" type="text" placeholder="ESP32 IP (e.g., http://192.168.0.25)" />
+        <button class="btn" id="saveIpBtn">Save IP</button>
+        <button class="btn" id="demoToggle">Toggle Demo Mode</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Live Sensors</h2>
+      <div class="grid">
+        <div>
+          <div class="label">Soil Moisture</div>
+          <div class="value"><span id="moist">--</span>%</div>
+        </div>
+        <div>
+          <div class="label">Temperature</div>
+          <div class="value"><span id="temp">--</span> °C</div>
+        </div>
+        <div>
+          <div class="label">Humidity</div>
+          <div class="value"><span id="hum">--</span>%</div>
+        </div>
+        <div>
+          <div class="label">Raw ADC</div>
+          <div class="value"><span id="raw">--</span></div>
+        </div>
+      </div>
+      <div class="sep"></div>
+      <div class="chart" id="chart"></div>
+      <div class="small">Auto-refresh ~2 seconds</div>
+    </div>
+
+    <div class="card">
+      <h2>Manual Control</h2>
+      <div class="row">
+        <button class="btn" onclick="toggle(0)" id="m1">M1 Water</button>
+        <button class="btn" onclick="toggle(1)" id="m2">M2 Nitrogen</button>
+        <button class="btn" onclick="toggle(2)" id="m3">M3 Urea</button>
+        <button class="btn" onclick="toggle(3)" id="m4">M4 Pesticide</button>
+        <span class="small right">Note: Buttons toggle ON/OFF; requires ESP32 when Demo Mode is OFF.</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Pulse Dosing</h2>
+      <div class="row">
+        <label>Duration (sec): <input id="pulseSec" type="number" min="1" value="15" /></label>
+        <button class="btn" onclick="pulse(1)">Run Nitrogen</button>
+        <button class="btn" onclick="pulse(2)">Run Urea</button>
+        <button class="btn" onclick="pulse(3)">Run Pesticide</button>
+      </div>
+      <div class="small">Sends one-shot command via Firebase (only when Demo Mode is OFF).</div>
+    </div>
+
+    <div class="card">
+      <h2>Client-Side Timers (optional)</h2>
+      <div class="row">
+        <label>Nitrogen every (days): <input id="dN" type="number" min="1" value="10" /></label>
+        <label>Urea every (days): <input id="dU" type="number" min="1" value="14" /></label>
+        <label>Pesticide every (days): <input id="dK" type="number" min="1" value="7" /></label>
+        <button class="btn" id="saveTimers">Save</button>
+        <button class="btn" id="resetTimers">Reset Last-run</button>
+      </div>
+      <div class="small">
+        Last run: N=<span id="lrN">-</span> | U=<span id="lrU">-</span> | P=<span id="lrK">-</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase v8 SDK (single include) -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+
+  <script>
+    /* ==== Firebase config (Project Settings → Web app) ==== */
+    const firebaseConfig = {
+      apiKey: "AIzaSyB29HWYYk_ZusuxWFIGqErkJQwHraQOmOk",
+      authDomain: "greensync-e7807.firebaseapp.com",
+      databaseURL: "https://greensync-e7807-default-rtdb.firebaseio.com",
+      projectId: "greensync-e7807",
+      storageBucket: "greensync-e7807.appspot.com",
+      messagingSenderId: "1030414850769",
+      appId: "1:1030414850769:web:a35d8162aae535facac3f0",
+      measurementId: "G-NV87R1TMGQ"
+    };
+
+    // Init Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // Optional: anonymous sign-in (if your DB rules require auth)
+    firebase.auth().signInAnonymously().catch(e => console.warn('Anon sign-in error:', e));
+    firebase.auth().onAuthStateChanged(u => console.log('Auth:', !!u));
+
+    // ====== STATE ======
+    let DEMO = true;
+    let BASE = localStorage.getItem('BASE_URL') || '';
+    document.getElementById('baseUrl').value = BASE;
+    document.getElementById('modeLabel').innerText = DEMO ? 'DEMO' : 'LIVE';
+
+    // Helpers
+    function setText(id, val){ const el = document.getElementById(id); if(el) el.textContent = (val==null ? '--' : val); }
+    function btn(id){ return document.getElementById(id); }
+
+    // Subscribe helper
+    function bind(path, elId){
+      db.ref(path).on('value', snap => {
+        const v = snap.val();
+        setText(elId, v);
+      }, err => console.error('Listen error', path, err && err.message));
+    }
+
+    // Live sensor bindings (match ESP paths)
+    bind('/sensors/soil_moisture', 'moist');
+    bind('/sensors/temperature',   'temp');
+    bind('/sensors/humidity',      'hum');
+    bind('/sensors/raw_adc',       'raw');
+
+    // UI handlers
+    document.getElementById('saveIpBtn').onclick = () => {
+      BASE = document.getElementById('baseUrl').value.trim();
+      localStorage.setItem('BASE_URL', BASE);
+      alert('Saved: ' + BASE + '\nTurn OFF Demo Mode to use live ESP32.');
+    };
+    document.getElementById('demoToggle').onclick = () => {
+      DEMO = !DEMO;
+      document.getElementById('modeLabel').innerText = DEMO ? 'DEMO' : 'LIVE';
+    };
+
+    // Controls via Firebase
+    const controlKeys = [
+  '/water_pump_control',       // M1 Water
+  '/nitrogen_pump_control',    // M2 Nitrogen
+  '/urea_pump_control',        // M3 Urea
+  '/kintashok_pump_control'    // M4 Pesticide
+];
+
+
+    function writeControl(idx, on){
+      return db.ref(controlKeys[idx]).set(!!on);
+    }
+    function readControl(idx){
+      return db.ref(controlKeys[idx]).once('value').then(s => !!s.val());
+    }
+
+    // Keep UI updated when Firebase control values change
+    function updateButtonStates(){
+      controlKeys.forEach((p,i) => {
+        db.ref(p).on('value', snap => {
+          const v = !!snap.val();
+          btn(['m1','m2','m3','m4'][i]).classList.toggle('on', v);
+        });
+      });
+    }
+    updateButtonStates();
+
+    function toggle(idx){
+      if (DEMO){
+        btn(['m1','m2','m3','m4'][idx]).classList.toggle('on');
+        return;
+      }
+      readControl(idx)
+        .then(cur => writeControl(idx, !cur))
+        .catch(err => alert('Control failed: ' + (err && err.message ? err.message : err)));
+    }
+
+    // Pulse dosing: set true then false after seconds
+    function pulse(idx){
+      const sec = Math.max(1, parseInt(document.getElementById('pulseSec').value || 15));
+      if (DEMO){ alert(`DEMO: would run pump ${idx} for ${sec}s`); return; }
+      const zeroBased = idx - 1;
+      writeControl(zeroBased, true)
+        .then(() => setTimeout(() => writeControl(zeroBased, false), sec * 1000))
+        .catch(err => alert('Pulse failed: ' + err));
+    }
+
+    // Timers
+    function loadTimers(){
+      const dN = localStorage.getItem('dN') || 10;
+      const dU = localStorage.getItem('dU') || 14;
+      const dK = localStorage.getItem('dK') || 7;
+      document.getElementById('dN').value = dN;
+      document.getElementById('dU').value = dU;
+      document.getElementById('dK').value = dK;
+      ['lrN','lrU','lrK'].forEach(id=>{
+        document.getElementById(id).innerText = localStorage.getItem(id) || '-';
+      });
+    }
+    function saveTimers(){
+      localStorage.setItem('dN', document.getElementById('dN').value);
+      localStorage.setItem('dU', document.getElementById('dU').value);
+      localStorage.setItem('dK', document.getElementById('dK').value);
+      alert('Saved');
+    }
+    function resetTimers(){
+      ['lrN','lrU','lrK'].forEach(k=>{
+        localStorage.removeItem(k);
+        document.getElementById(k).innerText='-';
+      });
+    }
+    document.getElementById('saveTimers').onclick = saveTimers;
+    document.getElementById('resetTimers').onclick = resetTimers;
+
+    // Timer tick (client-side)
+    function tickTimers(){
+      if (DEMO) return;
+      const now = Date.now();
+      const sec = Math.max(1, parseInt(document.getElementById('pulseSec').value||15));
+      const sets = [
+        {lr:'lrN', days: parseInt(document.getElementById('dN').value||0), idx:1},
+        {lr:'lrU', days: parseInt(document.getElementById('dU').value||0), idx:2},
+        {lr:'lrK', days: parseInt(document.getElementById('dK').value||0), idx:3},
+      ];
+      for (const x of sets){
+        if (x.days <= 0) continue;
+        const due = x.days*24*60*60*1000;
+        const lastTxt = localStorage.getItem(x.lr);
+        const last = lastTxt ? new Date(lastTxt).getTime() : 0;
+        if (now - last >= due){
+          // run pulse
+          const zeroBased = x.idx - 1;
+          writeControl(zeroBased, true)
+            .then(()=> setTimeout(()=> writeControl(zeroBased, false), sec*1000))
+            .catch(console.warn);
+          const ts = new Date().toLocaleString();
+          localStorage.setItem(x.lr, ts);
+          document.getElementById(x.lr).innerText = ts;
+        }
+      }
+    }
+
+    // boot
+    loadTimers();
+    setInterval(tickTimers, 5000);
+    db.ref('.info/connected').on('value', s => console.log('RTDB connected:', s.val()));
+  </script>
+</body>
+</html>
